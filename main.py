@@ -1,4 +1,4 @@
-from Fligths import read_bbdd, get_arrivals, read_sql, read_frustrades
+from Fligths import read_bbdd, get_arrivals, read_sql
 from Distancias import LeaderFollower, export_pairs_to_excel, radar_sparation, loa_separation, wake_separation, export_pairs_to_csv
 from geo_utils2 import latlon_to_xy
 from Airspeed import get_ias, export_ias_to_excel, get_time_to_thr, export_time_to_thr_excel, export_flights_to_csv
@@ -32,9 +32,9 @@ fecha = date(2025, 1, 14)
 fecha_str = fecha.strftime("%d_%m_%Y")
 
 #Leer vuelos y separar en funcion si hay frustradas
-lista_vuelos = read_bbdd(fecha)
+lista_vuelos, frustrades = read_bbdd(fecha)
 #lista_vuelos = read_sql("arribades.sql", fecha)
-tipos_frustrada = read_frustrades("frustrades.sql")
+#tipos_frustrada = read_frustrades("frustrades.sql")
 print("Vuelos procesados")
 
 arrivals = get_arrivals(lista_vuelos.values())
@@ -57,8 +57,8 @@ time_to_thr_arr = get_time_to_thr(ias_arrivals, dists, THR)
 #export_ias_to_excel(ias_arrivals,dists,f"{fecha_str}_IAS.xlsx", tipos_frustrada)
 #export_time_to_thr_excel(time_to_thr_arr, dists, f"{fecha_str}_Time_to_THR.xlsx", tipos_frustrada)
 
-export_pairs_to_csv(loa_wake_radar_check, str(INPUTS_DIR / f"{fecha_str}_Results_LEBL.csv"), tipos_frustrada)
-export_flights_to_csv(time_to_thr_arr, dists, str(INPUTS_DIR / f"{fecha_str}_Airspeed_Time_LEBL.csv"), tipos_frustrada)
+export_pairs_to_csv(loa_wake_radar_check, str(INPUTS_DIR / f"{fecha_str}_Results_LEBL.csv"), frustrades)
+export_flights_to_csv(time_to_thr_arr, dists, str(INPUTS_DIR / f"{fecha_str}_Airspeed_Time_LEBL.csv"), frustrades)
 
 
 export_callsign_kml(arrivals, "RYR994R", str(KML_DIR) + os.sep)

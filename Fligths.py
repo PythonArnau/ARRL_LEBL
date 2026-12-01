@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import zipfile
 from geo_utils2 import xy_to_latlon
+from collections import defaultdict
 
 
 class FlightRecord:
@@ -304,45 +305,51 @@ def read_sql(sql_file, fecha):
     print("Flights:", len(vuelos))
 
     return vuelos
-
 def read_bbdd(fecha):
+
     load_dotenv()
+
     connection = mysql.connector.connect(
-        host = os.getenv("DB_HOST"),
-        user = os.getenv("DB_USER"),
-        password = os.getenv("DB_PASSWORD"),
-        database = os.getenv("DB_NAME"),
+        host=os.getenv("DB_HOST"),
+        user=os.getenv("DB_USER"),
+        password=os.getenv("DB_PASSWORD"),
+        database=os.getenv("DB_NAME"),
         port=3306
     )
 
-    if connection.is_connected():
-        print("Conexion correcta")
+    if not connection.is_connected():
+        raise Exception("No se pudo conectar a la base de datos")
+
+    print("Conexion correcta")
 
     fecha_inicio = datetime.combine(fecha, datetime.min.time())
     fecha_fin = fecha_inicio + timedelta(days=1)
 
     cursor = connection.cursor(dictionary=True)
 
-    query = "SELECT * FROM arribades WHERE HoraARR >= %s AND HoraARR < %s"
-    cursor.execute(query, (fecha_inicio, fecha_fin))
+    # ==========================================================
+    # ARRIBADES
+    # ==========================================================
+    query_arribades = """
+        SELECT *
+        FROM arribades
+        WHERE HoraARR >= %s
+          AND HoraARR < %s
+    """
 
-    #cursor.execute("SELECT * FROM arribades WHERE HoraARR >= '2025-01-13 00:00:00' AND HoraARR < '2025-01-13 23:59:59'")
-    #cursor.execute("SELECT * FROM arribades WHERE HoraARR >= '2025-01-14 00:00:00' AND HoraARR < '2025-01-14 23:59:59'")
-
-
-
+    cursor.execute(query_arribades, (fecha_inicio, fecha_fin))
     rows = cursor.fetchall()
-    print("NUMERO FILAS: ", len(rows))
+
+    print("NUMERO FILAS ARRIBADES:", len(rows))
+
     vuelos = {}
 
-
     for row in rows:
-        
-        id = (row["Callsign"], row["HoraARR"])
 
-        if id not in vuelos:
+        flight_id = (row["Callsign"], row["HoraARR"])
 
-            
+        if flight_id not in vuelos:
+
             flight = Flight()
             flight.callsign = row["Callsign"]
             flight.departure = row["Origen"]
@@ -356,9 +363,10 @@ def read_bbdd(fecha):
             flight.star = row["STAR"]
             flight.arr_runway = row["PistaARR"]
 
-            thrday,thrtime = FlightRecord.date_to_ToD(row["HoraTHR"])
+            thrday, thrtime = FlightRecord.date_to_ToD(row["HoraTHR"])
             flight.thr_time = thrtime
-            vuelos[id] = flight
+
+            vuelos[flight_id] = flight
 
         rec = FlightRecord()
         rec.pos_x = row["X"]
@@ -373,67 +381,48 @@ def read_bbdd(fecha):
         rec.sensor = row["Sensor"]
         rec.cont = row["Cont"]
         rec.numfr = row["NumFR"]
+
         day, time = FlightRecord.date_to_ToD(row["ToD"])
         rec.day = day
         rec.time = time
 
-        vuelos[id].records.append(rec)
+        vuelos[flight_id].records.append(rec)
+
+    # ==========================================================
+    # FRUSTRADES
+    # ==========================================================
+    query_frustrades = """
+        SELECT *
+        FROM frustrades
+        WHERE HoraFR >= %s
+          AND HoraFR < %s
+    """
+
+    cursor.execute(query_frustrades, (fecha_inicio, fecha_fin))
+    rows_fr = cursor.fetchall()
+
+    print("NUMERO FILAS FRUSTRADES:", len(rows_fr))
+
+    frustrades = defaultdict(list)
+
+    for row in rows_fr:
+
+        callsign = row["Callsign"]
+        hora_fr = parse_datetime_2(row["HoraFR"])
+        
+        tipo = row["Tipus"]
+        if tipo:
+            tipo = tipo.split(":")[0]
+
+        frustrades[callsign].append((hora_fr, tipo))
 
     cursor.close()
     connection.close()
 
     print(f"Número de vuelos creados: {len(vuelos)}")
-    return vuelos
+    print(f"Número de callsigns frustrados: {len(frustrades)}")
 
-import re
-import csv
-import io
-from collections import defaultdict
-from datetime import datetime
-
-def read_frustrades(sql_file):
-    """
-    Devuelve un diccionario:
-        (Callsign, HoraFR) -> ALPI
-    """
-
-    frustrades = defaultdict(list)
-
-    with open(sql_file, encoding="utf8") as f:
-        sql = f.read()
-
-    patron = re.compile(
-        r"INSERT INTO\s+`frustrades`\s*\((.*?)\)\s*VALUES\s*(.*?);",
-        re.S
-    )
-
-    for columnas_txt, valores_txt in patron.findall(sql):
-
-        columnas = [
-            c.strip().replace("`", "")
-            for c in columnas_txt.split(",")
-        ]
-
-        filas = _split_sql_rows(valores_txt)
-
-        for fila in filas:
-
-            valores = next(csv.reader(
-                io.StringIO(fila),
-                delimiter=',',
-                quotechar="'",
-                escapechar='\\'
-            ))
-
-            row = dict(zip(columnas, valores))
-
-            callsign = row["Callsign"]
-            hora_fr = parse_datetime_2(row["HoraFR"])            
-            tipo = row["Tipus"].split(":")[0]
-
-            frustrades[callsign].append((hora_fr, tipo))
-
-    return frustrades
+    return vuelos, frustrades
 
 def get_tipo_frustrada(callsign, hora_arr, frustrades):
 

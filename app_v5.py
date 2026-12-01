@@ -4,8 +4,10 @@ Los CSV ya traen separaciones, IAS, GS y tiempos a THR calculados; este fichero 
 filtra, resume y representa. La lectura y normalización vive en ``data_loader.py``.
 """
 import io
+import math
 from dataclasses import dataclass
 
+import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -231,29 +233,51 @@ def _summary_kpis(v: View):
     k4.metric("🔴 Separación operacional", f"{n_op:,}", delta=f"THR: {n_op_thr} | 4NM: {n_op_4nm}", delta_color="off")
 
 
+def _peak_window(times: pd.Series, minutes: int = 60):
+    """Ventana de ``minutes`` min con más llegadas. Para cada llegada se cuentan las de los ``minutes`` min
+    siguientes (ella incluida) y se escoge la mayor; si hay empate, la más temprana.
+    Devuelve (inicio de la ventana = hora de la primera llegada, nº de llegadas)."""
+    t = times.dropna().sort_values().reset_index(drop=True)
+    ends = t + pd.Timedelta(minutes=minutes)
+    counts = np.searchsorted(t.values, ends.values, side="left") - np.arange(len(t))
+    best = int(np.argmax(counts))
+    return t.iloc[best], int(counts[best])
+
+
 def _arrivals_timeline(landings: pd.DataFrame):
     peak_mode = st.radio("Modo de análisis", ["Intervalos fijos", "Ventana pico"], horizontal=True) == "Ventana pico"
-    interval = st.selectbox("Resolución temporal", [60, 30, 15], format_func=lambda x: f"{x} min")
+    interval = 60 if peak_mode else st.selectbox("Resolución temporal", [60, 30, 15], format_func=lambda x: f"{x} min")
     days = sorted(landings["Date"].unique())
     day = st.selectbox("Día", days, format_func=lambda d: d.strftime("%d/%m/%Y")) if len(days) > 1 else days[0]
 
-    day_landings = landings[landings["Date"] == day]
-    block = day_landings["Hora llegada"].dt.floor(f"{interval}min").rename("bloque")
-    counts = day_landings.groupby(block).size().rename("Llegadas").reset_index()
-    if counts.empty:
+    times = landings.loc[landings["Date"] == day, "Hora llegada"].dropna()
+    if times.empty:
         st.info("No hay datos para el día seleccionado.")
         return
+    step = pd.Timedelta(minutes=interval)
 
-    fig = px.bar(counts, x="bloque", y="Llegadas", text="Llegadas",
-                 title=f"Llegadas cada {interval} minutos ({day.strftime('%d/%m/%Y')})")
+    if peak_mode:
+        # Ventana pico: 60 min con más llegadas empezando en una llegada (p. ej. 12:37-13:37)
+        start, n_peak = _peak_window(times, interval)
+        end = start + step
+        # Franjas de 60 min alineadas con el inicio de la ventana pico (…, 11:37, 12:37, 13:37, …)
+        first = start - math.ceil((start - times.min()) / step) * step
+        block = first + ((times - first) // step) * step
+        edges = pd.date_range(first, block.max(), freq=step)
+        counts = block.value_counts().reindex(edges, fill_value=0).rename_axis("bloque").reset_index(name="Llegadas")
+        st.metric("Ventana pico (60 min)", f"{n_peak} llegadas", delta=f"{start:%H:%M} - {end:%H:%M}", delta_color="off")
+    else:
+        block = times.dt.floor(f"{interval}min").rename("bloque")
+        counts = block.value_counts().sort_index().rename_axis("bloque").reset_index(name="Llegadas")
+
+    counts["Franja"] = [f"{b:%H:%M}–{b + step:%H:%M}" for b in counts["bloque"]]
+    fig = px.bar(counts, x="Franja", y="Llegadas", text="Llegadas",
+                 title=f"Llegadas cada {interval} minutos ({day.strftime('%d/%m/%Y')})"
+                       + (" · franjas alineadas con la ventana pico" if peak_mode else ""))
+    fig.update_xaxes(type="category")
     fig.update_layout(xaxis_title="Hora UTC" if peak_mode else "Hora", yaxis_title="Llegadas")
     if peak_mode:
-        peak = counts.loc[counts["Llegadas"].idxmax()]
-        start = peak["bloque"]
-        end = start + pd.Timedelta(minutes=interval)
-        st.metric("Intervalo pico", f"{int(peak['Llegadas'])} llegadas",
-                  delta=f"{start.strftime('%H:%M')} - {end.strftime('%H:%M')}")
-        fig.update_traces(marker_color=["#FF6B35" if t == start else "#4C72B0" for t in counts["bloque"]],
+        fig.update_traces(marker_color=["#FF6B35" if b == start else "#4C72B0" for b in counts["bloque"]],
                           textposition="outside")
     st.plotly_chart(fig, width="stretch", key="res_hourly_peak" if peak_mode else "res_hourly")
 

@@ -231,12 +231,12 @@ def loa_separation(pairs):
         sep = get_loa_sep_4mile(lead_recat, follow_recat)
         sep_thr = get_loa_sep_thr(lead_recat, follow_recat)
 
-        if pair.radar_4mile is False or pair.estela_4mile is False:
+        if pair.radar_4mile is False and pair.estela_4mile is False:
             if sep is True:
                 if pair.separation_4mile is not None and pair.separation_4mile < 2.9:
                     pair.loa_4mile = True 
         
-        if pair.radar_thr is False or pair.estela_thr is False:
+        if pair.radar_thr is False and pair.estela_thr is False:
             if sep_thr is True:
                 if pair.separation_thr is not None and pair.separation_thr < 2.9:
                     pair.loa_thr = True
