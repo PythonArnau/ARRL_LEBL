@@ -1,4 +1,4 @@
-from Fligths import read_bbdd, get_arrivals, read_sql
+from Fligths import read_bbdd, get_arrivals, read_sql, get_available_dates
 from Distancias import LeaderFollower, export_pairs_to_excel, radar_sparation, loa_separation, wake_separation, export_pairs_to_csv
 from geo_utils2 import latlon_to_xy
 from Airspeed import get_ias, export_ias_to_excel, get_time_to_thr, export_time_to_thr_excel, export_flights_to_csv
@@ -27,38 +27,70 @@ BASE_DIR = Path(__file__).resolve().parent
 INPUTS_DIR = BASE_DIR / "inputs"
 KML_DIR = BASE_DIR / "kml_inputs"
 
+from datetime import datetime
 
-fecha = date(2025, 1, 14)
-fecha_str = fecha.strftime("%d_%m_%Y")
+# Mostrar fechas disponibles
+fechas_disponibles = get_available_dates()
 
-#Leer vuelos y separar en funcion si hay frustradas
-lista_vuelos, frustrades = read_bbdd(fecha)
-#lista_vuelos = read_sql("arribades.sql", fecha)
-#tipos_frustrada = read_frustrades("frustrades.sql")
-print("Vuelos procesados")
+print("\nFechas disponibles en la base de datos:\n")
+for f in fechas_disponibles:
+    print(f)
 
-arrivals = get_arrivals(lista_vuelos.values())
-print("Arrivals procesadas")
+# Leer fechas
+fecha_inicio = datetime.strptime(
+    input("\nFecha inicial (YYYY-MM-DD): "),
+    "%Y-%m-%d"
+).date()
 
-pairs = LeaderFollower(arrivals, lista_vuelos, THR)
-print("Parejas procesadas")
+fecha_fin = datetime.strptime(
+    input("Fecha final (YYYY-MM-DD): "),
+    "%Y-%m-%d"
+).date()
 
-#Comprobar separaciones por prioridad (Estela, Radar, LoA)
-wake_check = wake_separation(pairs)
-radar_wake_check = radar_sparation(wake_check)
-loa_wake_radar_check = loa_separation(radar_wake_check)
+if fecha_inicio > fecha_fin:
+    fecha_inicio, fecha_fin = fecha_fin, fecha_inicio
 
-#Calcular IAS a distintas distancias
-dists = [1, 2, 2.5, 3, 4, 5, 6, 7, 8, 9, 10]
-ias_arrivals = get_ias(arrivals, dists, THR)
-time_to_thr_arr = get_time_to_thr(ias_arrivals, dists, THR)
+# Filtrar las fechas existentes en la BD
+fechas_seleccionadas = [
+    f for f in fechas_disponibles
+    if fecha_inicio <= f <= fecha_fin
+]
 
-#export_pairs_to_excel(loa_wake_radar_check, f"{fecha_str}_Results_LEBL.xlsx", tipos_frustrada)
-#export_ias_to_excel(ias_arrivals,dists,f"{fecha_str}_IAS.xlsx", tipos_frustrada)
-#export_time_to_thr_excel(time_to_thr_arr, dists, f"{fecha_str}_Time_to_THR.xlsx", tipos_frustrada)
+if not fechas_seleccionadas:
+    raise ValueError("No hay datos para ese rango de fechas.")
 
-export_pairs_to_csv(loa_wake_radar_check, str(INPUTS_DIR / f"{fecha_str}_Results_LEBL.csv"), frustrades)
-export_flights_to_csv(time_to_thr_arr, dists, str(INPUTS_DIR / f"{fecha_str}_Airspeed_Time_LEBL.csv"), frustrades)
+print("\nSe procesarán las siguientes fechas:")
+for f in fechas_seleccionadas:
+    print(f" - {f}")
 
 
-export_callsign_kml(arrivals, "RYR994R", str(KML_DIR) + os.sep)
+for fecha in fechas_seleccionadas:
+
+    fecha_str = fecha.strftime("%d_%m_%Y")
+
+    print(f"\n========== {fecha_str} ==========")
+
+    lista_vuelos, frustrades = read_bbdd(fecha)
+
+    print("Vuelos procesados")
+
+    arrivals = get_arrivals(lista_vuelos.values())
+
+    print("Arrivals procesadas")
+
+    pairs = LeaderFollower(arrivals, lista_vuelos, THR)
+
+    print("Parejas procesadas")
+
+    wake_check = wake_separation(pairs)
+    radar_wake_check = radar_sparation(wake_check)
+    loa_wake_radar_check = loa_separation(radar_wake_check)
+
+    dists = [1, 2, 2.5, 3, 4, 5, 6, 7, 8, 9, 10]
+
+    ias_arrivals = get_ias(arrivals, dists, THR)
+    time_to_thr_arr = get_time_to_thr(ias_arrivals, dists, THR)
+
+    export_pairs_to_csv(loa_wake_radar_check, str(INPUTS_DIR / f"{fecha_str}_Results_LEBL.csv"),frustrades)
+
+    export_flights_to_csv(time_to_thr_arr, dists, str(INPUTS_DIR / f"{fecha_str}_Airspeed_Time_LEBL.csv"), frustrades)

@@ -424,6 +424,37 @@ def read_bbdd(fecha):
 
     return vuelos, frustrades
 
+
+
+def get_available_dates():
+
+    load_dotenv()
+
+    connection = mysql.connector.connect(
+        host=os.getenv("DB_HOST"),
+        user=os.getenv("DB_USER"),
+        password=os.getenv("DB_PASSWORD"),
+        database=os.getenv("DB_NAME"),
+        port=3306
+    )
+
+    cursor = connection.cursor()
+
+    query = """
+        SELECT DISTINCT DATE(HoraARR) AS fecha
+        FROM arribades
+        ORDER BY fecha
+    """
+
+    cursor.execute(query)
+
+    fechas = [row[0] for row in cursor.fetchall()]
+
+    cursor.close()
+    connection.close()
+
+    return fechas
+
 def get_tipo_frustrada(callsign, hora_arr, frustrades):
 
     if callsign not in frustrades:
