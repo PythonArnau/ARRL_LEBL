@@ -94,3 +94,5 @@ for fecha in fechas_seleccionadas:
     export_pairs_to_csv(loa_wake_radar_check, str(INPUTS_DIR / f"{fecha_str}_Results_LEBL.csv"),frustrades)
 
     export_flights_to_csv(time_to_thr_arr, dists, str(INPUTS_DIR / f"{fecha_str}_Airspeed_Time_LEBL.csv"), frustrades)
+
+    #export_callsign_kml(arrivals, "RYR994R", str(KML_DIR) + os.sep)
