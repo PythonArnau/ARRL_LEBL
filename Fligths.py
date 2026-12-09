@@ -5,6 +5,7 @@ import re, io, csv
 from datetime import datetime, timedelta
 import numpy as np
 import pandas as pd
+import math
 import zipfile
 from geo_utils2 import xy_to_latlon
 from collections import defaultdict
@@ -512,6 +513,9 @@ def get_arrivals(flights):
     #Eliminar vuelos con fallos ADS-B
     arrivals = remove_adsb(arrivals, "CCA845")
 
+    #Eliminar aproximaciones duplicadas (misma trayectoria guardada dos veces)
+    arrivals = remove_duplicate_arrivals(arrivals)
+
     #Interpolamos valores vacios en las arrivals
     for arr in arrivals:
         arr.records = interpolate_records(arr)
@@ -592,3 +596,48 @@ def remove_adsb(arrivals, callsign):
             arr.records = new_rec
 
     return arrivals
+
+def remove_duplicate_arrivals(arrivals):
+    """Elimina aproximaciones duplicadas del mismo indicativo (misma trayectoria registrada
+    dos veces, p.ej. con otra HoraARR). Si no se eliminan, el vuelo aparece como líder y seguidor
+    de sí mismo y la copia anterior se marca como frustrada. Se conserva la copia más completa."""
+    by_callsign = {}
+    for arr in arrivals:
+        by_callsign.setdefault(arr.callsign, []).append(arr)
+
+    duplicates = set()
+    log = []
+    for group in by_callsign.values():
+        if len(group) < 2:
+            continue
+        kept = []
+        # Se conserva la copia con más records; en empate, la de HoraARR más temprana
+        for arr in sorted(group, key=lambda a: (-len(a.records), str(a.arr_hour))):
+            original = next((k for k in kept if same_track(arr, k)), None)
+            if original is None:
+                kept.append(arr)
+            else:
+                duplicates.add(id(arr))
+                log.append(f"  {arr.callsign}: se conserva HoraARR={original.arr_hour}, "
+                           f"se elimina el duplicado HoraARR={arr.arr_hour}")
+
+    if duplicates:
+        print(f"Aproximaciones duplicadas eliminadas: {len(duplicates)}")
+        print("\n".join(sorted(log)))
+    return [a for a in arrivals if id(a) not in duplicates]
+
+def same_track(a, b, max_dist_nm=0.5, min_overlap=0.5, time_tol=1):
+    """True si dos aproximaciones son la misma trayectoria: coinciden en el tiempo (+-time_tol s)
+    y en la posición (<= max_dist_nm). Una frustrada y su nueva aproximación NO coinciden en el
+    tiempo (van separadas varios minutos), así que nunca se consideran duplicadas."""
+    times_b = {r.time: r for r in b.records}
+    common = close = 0
+    for r in a.records:
+        rb = next((times_b[t] for t in range(r.time - time_tol, r.time + time_tol + 1) if t in times_b), None)
+        if rb is None:
+            continue
+        common += 1
+        if math.hypot(r.pos_x - rb.pos_x, r.pos_y - rb.pos_y) <= max_dist_nm:
+            close += 1
+    shorter = min(len(a.records), len(b.records))
+    return shorter > 0 and common / shorter >= min_overlap and close / common >= 0.9
